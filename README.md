@@ -43,9 +43,8 @@ shows whose turn it is.
 
 **Main menu and modes**
 
-- **Main menu** (`CoopShellWatch`, `CoopShellScene`): the three co-op entries in the
-  game's own menu row, and soldiers from the character pool (random ones if it is empty)
-  standing in the menu's 3D scene.
+- **Main menu** (`CoopShellWatch`): the three co-op entries in the game's own menu row;
+  the menu's 3D scene is the game's own, unchanged.
 - **Lobby** (`CoopLobby`, `CoopLobbyScreen`): host or join, who is connected, the host
   reassigns player numbers; the friends stay connected through the difficulty screen and
   rejoin when the first mission or the Avenger is ready (`CoopNewCampaign`).

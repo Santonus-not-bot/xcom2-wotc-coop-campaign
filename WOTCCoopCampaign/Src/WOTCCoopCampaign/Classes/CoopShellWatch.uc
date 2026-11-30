@@ -3,13 +3,12 @@
 //  PURPOSE: Main menu (UIShell / UIFinalShell): adds "Co-op Campaign", "Balanced Co-op Campaign" and "Scenario Mode"
 //           (each opens the co-op lobby, CoopLobbyScreen) to the game's own menu row, right after "New Campaign", and keeps them there. The shell rebuilds its row at times of its own
 //           choosing (UIFinalShell.UpdateMenu: when the save list is read, on a login change), which removes them,
-//           so this checks twice a second. Also starts the menu scene (CoopShellScene).
+//           so this checks twice a second.
 //           One per shell screen; spawned by UIScreenListener_CoopMenu.
 //---------------------------------------------------------------------------------------
 class CoopShellWatch extends Actor;
 
 var UIShell Shell;
-var CoopShellScene Scene;
 var bool bLogged;
 
 var localized string m_strCoopCampaign;
@@ -33,11 +32,6 @@ function Check()
 		return;
 	}
 	EnsureButtons();
-	if (Scene == none && class'CoopShellScene'.default.bMenuSoldiers)
-	{
-		Scene = Spawn(class'CoopShellScene', self);
-		Scene.Init(Shell);
-	}
 }
 
 function int FindButton(name ButtonName)

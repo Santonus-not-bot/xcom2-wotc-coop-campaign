@@ -13,7 +13,7 @@ event OnInit(UIScreen Screen)
 	if (UIShell(Screen) != none)
 	{
 		// "Co-op Campaign", "Balanced Co-op Campaign" and "Scenario Mode" (each opens the lobby) in the game's own
-		// menu row, and the menu scene
+		// menu row
 		Screen.Spawn(class'CoopShellWatch', Screen).Init(UIShell(Screen));
 		AddStatus(Screen, 40, -70, true);
 	}

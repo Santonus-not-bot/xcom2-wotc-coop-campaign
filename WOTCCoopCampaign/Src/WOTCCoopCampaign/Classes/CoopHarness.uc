@@ -459,10 +459,6 @@ function RunHarnessCommand(string Cmd)
 	{
 		XComShellPresentationLayer(`PRESBASE).UIFinalShellScreen();
 	}
-	else if (Cmd ~= "sceneactors")
-	{
-		class'CoopShellScene'.static.LogSceneActors();
-	}
 	// scenario mode: "@scenario STAGE PLAYERS" (0 early, 1 mid, 2 late) starts one without the lobby
 	else if (Left(Cmd, 9) ~= "scenario ")
 	{
