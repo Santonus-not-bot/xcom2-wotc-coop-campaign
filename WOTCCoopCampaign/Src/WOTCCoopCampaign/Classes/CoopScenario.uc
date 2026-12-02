@@ -277,6 +277,7 @@ static function bool Start(int Stage, int Players)
 	else
 	{
 		class'CoopLink'.default.MissionSlots.Length = 0;
+		class'CoopLink'.default.bOpenMissionSlots = true;    // no guest has a slot yet: the first ones take 1, 2, ...
 		for (i = 1; i < Players; i++)
 		{
 			class'CoopLink'.default.MissionSlots.AddItem(i);

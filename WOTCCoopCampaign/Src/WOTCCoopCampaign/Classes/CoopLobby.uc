@@ -263,6 +263,7 @@ static function HostLeaveForGame(string What)
 	class'CoopLink'.default.bMissionRunning = false;
 	class'CoopLink'.default.bMissionHistorySent = false;
 	class'CoopLink'.default.MissionSlots.Length = 0;
+	class'CoopLink'.default.bOpenMissionSlots = false;
 	foreach class'CoopRole'.default.ConnectedSlots(Slot)
 	{
 		class'CoopLink'.default.MissionSlots.AddItem(Slot);

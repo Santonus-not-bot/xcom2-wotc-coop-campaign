@@ -20,7 +20,7 @@
 //                             "CoopChunkDone"; host, every guest done -> CoopTacticalNet.ChunkedWholeDone: the usual
 //                             partial history ("CoopNextIsWhole" + SendPartialHistory) brings them up to date
 //
-//           In play (bChunkedWholeSend, off by default): every whole history (a join, a mission, the campaign after a
+//           In play (bChunkedWholeSend, on by default): every whole history (a join, a mission, the campaign after a
 //           mission) goes out as the host's base in chunks plus a delta (CoopTacticalNet.SendWhole), so its size has no
 //           ceiling. A send that does not finish in ChunkTimeoutSeconds falls back to the engine's whole send.
 //           Experiment steps: @chunkbase, @chunkfeed, @chunkprime, @chunkpause.

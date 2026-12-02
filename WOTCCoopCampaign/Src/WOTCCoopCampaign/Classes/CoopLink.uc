@@ -57,6 +57,7 @@ var config bool bReopenPending;             // host: server closed for the missi
 var config bool bMissionRunning;            // host: the mission reached unit actions; joining guests get its history
 var config bool bMissionHistorySent;
 var config array<int> MissionSlots;         // host: guest slots connected when the mission launched
+var config bool bOpenMissionSlots;          // host: MissionSlots are seats for any guest, not guests coming back (the bot's @scenario)
 var config float WaitUntil;                 // host: give up waiting for MissionSlots at this time
 var config string GuestHost;                // guest: address of the host we joined ("" = none)
 var config int GuestPort;
@@ -81,6 +82,7 @@ var config bool bJoinSendPending;
 var config float JoinSendAt;
 var config float QuietLeaveSeconds;         // guest: world paused this long before leaving for the main menu
 var config float LeaveAt;                   // guest: leave for the main menu at this time (0 = not leaving)
+var config float AvengerOpenAt;             // guest: reopen the Avenger with the host's campaign at this time (0 = none)
 
 static function float Now()
 {
@@ -169,6 +171,7 @@ static function HostCloseForMission(optional string MissionName)
 		return;
 	}
 	default.MissionSlots.Length = 0;
+	default.bOpenMissionSlots = false;
 	foreach class'CoopRole'.default.ConnectedSlots(Slot)
 	{
 		default.MissionSlots.AddItem(Slot);
@@ -219,6 +222,7 @@ static function HostCloseForReturn()
 		return;
 	}
 	default.MissionSlots.Length = 0;
+	default.bOpenMissionSlots = false;
 	foreach class'CoopRole'.default.ConnectedSlots(Slot)
 	{
 		default.MissionSlots.AddItem(Slot);
@@ -321,7 +325,9 @@ static function HostJoinedOnAvenger(int Slot)
 // CoopRole.FreeGuestSlot: a guest slot the host is waiting for (it was in the mission and has not come back yet).
 static function bool SlotAwaited(int Slot)
 {
-	return default.MissionSlots.Find(Slot) != INDEX_NONE && class'CoopRole'.default.ConnectedSlots.Find(Slot) == INDEX_NONE
+	// open seats (a scenario started without a lobby) are for whoever comes first: no guest has a claim to them
+	return !default.bOpenMissionSlots
+		&& default.MissionSlots.Find(Slot) != INDEX_NONE && class'CoopRole'.default.ConnectedSlots.Find(Slot) == INDEX_NONE
 		&& (default.bReopenPending || default.bReturnPending || default.bReopenAfterReturn || default.bCampaignWait
 			|| (default.bMissionRunning && !default.bMissionHistorySent));
 }
@@ -495,6 +501,29 @@ static function StartQuietLeave(string Where)
 	class'CoopLinkTimer'.static.Ensure();
 }
 
+// Guest on the Avenger, given the host's campaign again: the same quiet unload before the map reopens. False when
+// this map is not the Avenger (nothing playing to race; open at once).
+static function bool StartQuietAvengerOpen()
+{
+	local WorldInfo WI;
+	local PlayerController PC;
+
+	WI = class'WorldInfo'.static.GetWorldInfo();
+	if (XComHeadquartersGame(WI.Game) == none)
+	{
+		return false;
+	}
+	PC = WI.GetALocalPlayerController();
+	if (WI.Pauser == none && PC != none && PC.PlayerReplicationInfo != none)
+	{
+		WI.Pauser = PC.PlayerReplicationInfo;
+	}
+	default.AvengerOpenAt = Now() + default.QuietLeaveSeconds;
+	`log("guest: reopening the Avenger in" @ default.QuietLeaveSeconds @ "s, world paused=" $ (WI.Pauser != none),, 'CoopLink');
+	class'CoopLinkTimer'.static.Ensure();
+	return true;
+}
+
 static function FinishQuietLeave()
 {
 	local WorldInfo WI;
@@ -559,6 +588,16 @@ static function Tick()
 	}
 	class'CoopMissionLoading'.static.Show();
 	class'CoopMissionLoading'.static.CheckLoadOverdue();
+	if (default.AvengerOpenAt > 0)
+	{
+		if (Now() >= default.AvengerOpenAt)
+		{
+			default.AvengerOpenAt = 0;
+			`log("guest: reopening the Avenger now",, 'CoopLink');
+			class'CoopTacticalNet'.static.OpenAvengerNow();
+		}
+		return;
+	}
 	if (default.LeaveAt > 0)
 	{
 		if (Now() >= default.LeaveAt)
@@ -726,7 +765,7 @@ static function SweepNotices()
 static function bool NeedsTimer()
 {
 	// once this game has hosted or joined: SweepNotices
-	return default.LeaveAt > 0 || default.GuestHost != "" || default.HostPort > 0 || default.bJoinSendPending || class'CoopTacticalNet'.default.bRelayPending || class'CoopRole'.default.RollToken > 0 || default.bReconnecting || default.bForcePending || default.bTearDownPending || default.bReopenAfterReturn || default.bCampaignWait || (default.bMissionRunning && !default.bMissionHistorySent && default.MissionSlots.Length > 0);
+	return default.LeaveAt > 0 || default.AvengerOpenAt > 0 || default.GuestHost != "" || default.HostPort > 0 || default.bJoinSendPending || class'CoopTacticalNet'.default.bRelayPending || class'CoopRole'.default.RollToken > 0 || default.bReconnecting || default.bForcePending || default.bTearDownPending || default.bReopenAfterReturn || default.bCampaignWait || (default.bMissionRunning && !default.bMissionHistorySent && default.MissionSlots.Length > 0);
 }
 
 static function string SlotList(array<int> Slots)

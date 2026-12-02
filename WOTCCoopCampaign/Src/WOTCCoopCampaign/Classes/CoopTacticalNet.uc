@@ -540,6 +540,18 @@ static function EnterAvengerAsGuest()
 	class'CoopRoster'.static.GuestLoading(true);
 	class'CoopMissionLoading'.static.End(class'CoopMissionLoading'.default.bReturn ? "the game's loading screen takes over" : "the host sent the campaign instead");
 	`log("entering the Avenger with the host's campaign",, 'CoopHandoff');
+	// Already on the Avenger (a second guest joined, so the campaign went out to every guest again): its matinees
+	// are playing, and a map unload right after one posts a sound crashes in Wwise's callback (XCom2.exe+0x6d0695,
+	// relayleave 2026-12-01). As CoopLink.StartQuietLeave does: world paused, the map opened a moment later.
+	if (class'CoopLink'.static.StartQuietAvengerOpen())
+	{
+		return;
+	}
+	OpenAvengerNow();
+}
+
+static function OpenAvengerNow()
+{
 	class'WorldInfo'.static.GetWorldInfo().GetALocalPlayerController().ConsoleCommand("open Avenger_Root?game=XComGame.XComHeadQuartersGame");
 }
 

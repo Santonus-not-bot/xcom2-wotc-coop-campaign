@@ -78,10 +78,11 @@ static function bool Run(string Cmd)
 	}
 	else if (Left(Cmd, 7) ~= "moveto ")
 	{
-		// "@moveto SPEC TARGET": that unit walks to the reachable tile nearest the TARGET unit (at least 2 tiles
-		// from it), as a click there does; e.g. into the view of an enemy on overwatch
+		// "@moveto SPEC TARGET [onemove]": that unit walks to the reachable tile nearest the TARGET unit (at least 2
+		// tiles from it), as a click there does; e.g. into the view of an enemy on overwatch. "onemove": within one
+		// move's range when it can, so an action point is left for a shot (a dash uses both)
 		Args = SplitString(Mid(Cmd, 7), " ", true);
-		MoveUnitToward(Args[0], Args[1]);
+		MoveUnitToward(Args[0], Args[1], Args.Length > 2 && Args[2] ~= "onemove");
 	}
 	else if (Left(Cmd, 9) ~= "interact ")
 	{
@@ -605,14 +606,16 @@ static function LogStunnedCount(int Slot)
 	`log("stunned" @ Slot @ "count=" $ Stunned @ "stunAP=" $ StunAP @ "dazed=" $ Dazed,, 'CoopContent');
 }
 
-static function MoveUnitToward(string Spec, string TargetSpec)
+static function MoveUnitToward(string Spec, string TargetSpec, optional bool bOneMove)
 {
 	local XComGameState_Unit Unit, Target;
 	local XGUnit Vis;
 	local array<TTile> All, Path;
 	local TTile Best, T;
-	local int Score, BestScore, Gap;
+	local int Score, BestScore, Gap, SightSq;
 	local bool bFound;
+	local XComWorldData World;
+	local GameRulesCache_VisibilityInfo VisInfo;
 
 	Unit = FindUnit(Spec);
 	Target = FindUnit(TargetSpec);
@@ -624,11 +627,24 @@ static function MoveUnitToward(string Spec, string TargetSpec)
 	}
 	Vis.m_kReachableTilesCache.UpdateTileCacheIfNeeded();
 	Vis.m_kReachableTilesCache.GetAllPathableTiles(All);
+	World = `XWORLD;
+	SightSq = `METERSTOUNITS(Unit.GetVisibilityRadius());
+	SightSq = SightSq * SightSq;
 	BestScore = 1000000;
 	foreach All(T)
 	{
 		Gap = Max(Abs(T.X - Target.TileLocation.X), Abs(T.Y - Target.TileLocation.Y));
 		Score = Gap * 10 + Abs(T.Z - Target.TileLocation.Z);
+		// a tile past one move's range is a dash (both action points, no shot after it): last resort only
+		if (bOneMove && Vis.m_kReachableTilesCache.GetPathCostToTile(T) > Vis.GetMobility())
+		{
+			Score += 100000;
+		}
+		// a tile the target can't be seen from leaves nothing to shoot at (guestaction3 2026-12-01): only if no tile in range sees it
+		if (bOneMove && !(World.CanSeeTileToTile(T, Target.TileLocation, VisInfo) && VisInfo.DefaultTargetDist <= SightSq))
+		{
+			Score += 50000;
+		}
 		if (Gap >= 2 && Score < BestScore)
 		{
 			Best = T;

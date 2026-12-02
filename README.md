@@ -138,17 +138,18 @@ shows whose turn it is.
 | `CoopBalanced.AlertPerPlayer` | 1 | Balanced: alert level added per extra player |
 | `CoopBalanced.LaterEnemyForceLevel` | 4 | Balanced: how much later the one later enemy is |
 | `CoopScenario.WaitForPlayersSeconds` | 180 | Scenario: how long the first turn waits for everyone |
-| `CoopChunks.bChunkedWholeSend` | false | Whole histories go out in chunks (no size ceiling; see Known issues) |
+| `CoopChunks.bChunkedWholeSend` | true | Whole histories go out in chunks (no size ceiling; see Known issues) |
 
 ## Known issues
 
 - Untested with two Steam accounts, over Steam (invites and Steam sockets) and with more
   than two PCs.
 - Very long campaigns: a whole-history send above about 670 KB never arrives (around
-  mission 14 of a test campaign). Two fixes, both off by default: `CoopLink.bPartialResend=true`
-  sends returning guests deltas (16 missions on one PC), and `CoopChunks.bChunkedWholeSend=true`
-  sends the history in small chunks with no size limit (16 missions on one PC with histories up to
-  765 KB, and a new guest joining after mission 13). Neither is tested on two PCs.
+  mission 14 of a test campaign). `CoopChunks.bChunkedWholeSend`, on by default since
+  2026-12-01, sends the history in small chunks with no size limit (16 missions on one PC with
+  histories up to 765 KB, a new guest joining after mission 13, and the full test suite).
+  `CoopLink.bPartialResend=true`, off by default, sends returning guests deltas instead (16
+  missions on one PC). Neither is tested on two PCs.
 - A guest goes through the main menu during a mission launch (covered by the loading
   screen); only the host launches missions.
 - A guest that joins mid-mission can lose its first turn.
