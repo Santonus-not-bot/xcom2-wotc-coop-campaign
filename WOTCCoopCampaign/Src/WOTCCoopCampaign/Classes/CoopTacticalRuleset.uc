@@ -40,7 +40,8 @@ var bool bHandingOver;     // inside CoopReplayMgr.ResumeReplay: it starts playb
 // The machine that runs an initiative begins it (BeginInitiativeTurn submits its turn-begin frames and
 // starts the AI or the player's group). The machine handing over skips it and names it in "CoopSwitchTurn".
 var int HandoverIndex;                 // sender: initiative index of the skipped begin
-var int HandoverFlags;                 // sender: 1 = bBeginInterruptedInitiative, 2 = bResumeFromInterruptedInitiative
+var int HandoverFlags;                 // sender: 1 = bBeginInterruptedInitiative, 2 = bResumeFromInterruptedInitiative, 4 = the battle ended here
+var bool bBattleEndHandoff;            // guest: the battle ended on its turn; the handoff gives the end to the host
 var int ResumeInitiativeID, ResumeIndex, ResumeFlags;   // receiver: what the switch named
 var int WatchingSlot;                  // the player whose turn this machine is watching (-1 = none)
 var int HandedInitiativeID;            // the initiative this machine handed over last
@@ -236,6 +237,29 @@ function CheckTakeoverStall()
 	}
 }
 
+// Host: a guest's turn ended the battle (the switch's flag 4): its partial history has the TacticalGameEnd frame.
+// Point the base's end index at it and end the mission here, as when the host's own turn ends it.
+function HostTakeBattleEnd()
+{
+	local XComGameStateContext_TacticalGameRule Context;
+	local int EndIndex;
+
+	EndIndex = -1;
+	foreach CachedHistory.IterateContextsByClassType(class'XComGameStateContext_TacticalGameRule', Context)
+	{
+		if (Context.GameRuleType == eGameRule_TacticalGameEnd && Context.AssociatedState.HistoryIndex > EndIndex)
+		{
+			EndIndex = Context.AssociatedState.HistoryIndex;
+		}
+	}
+	if (EndIndex >= 0)
+	{
+		TacticalGameEndIndex = EndIndex;
+	}
+	`log("the battle ended on a guest's turn: the host ends the mission (end frame" @ EndIndex $ ")",, 'CoopHandoff');
+	GotoState('EndTacticalGame');
+}
+
 simulated function name GetNextTurnPhase(name CurrentState, optional name DefaultPhaseName='TurnPhase_End')
 {
 	if (CurrentState == 'TurnPhase_CoopHandoff')
@@ -276,6 +300,11 @@ simulated state TurnPhase_UnitActions
 			return;
 		}
 		bResumeAfterHandoff = false;
+		if ((ResumeFlags & 4) != 0)
+		{
+			HostTakeBattleEnd();
+			return;
+		}
 		// A guest that joined the mission came in through LoadTacticalGame, which sets the base's
 		// bLoadingSavedGame (privatewrite); while it is set, BeginInitiativeTurn, EndInitiativeTurn and
 		// NextInitiativeGroup submit no turn frames. The base load path clears it: run it once.
@@ -337,10 +366,20 @@ simulated state TurnPhase_UnitActions
 
 // Host: the mission is over; close the connection so the summary, after action and return run as
 // single player (CoopLink.HostCloseForReturn).
+// Guest: its own turn ended the battle (a mission objective done by its soldier: the Broadcast transmitter hack,
+// storybroadcast 2026-12-03, or its shot killing the last enemy). Ending it here left the host watching for good;
+// hand the end to the host instead (TurnPhase_CoopHandoff with flag 4).
 simulated state EndTacticalGame
 {
 	simulated event BeginState(name PreviousStateName)
 	{
+		if (HandoffActive() && class'CoopRole'.static.IsGuest() && PreviousStateName != 'PerformingReplay' && !bBattleEndHandoff)
+		{
+			`log("the battle ended on this guest's turn: handing the end to the host",, 'CoopHandoff');
+			bBattleEndHandoff = true;
+			GotoState('TurnPhase_CoopHandoff');
+			return;
+		}
 		class'CoopScenario'.static.HostScenarioOver();    // scenario mode: the guests go to the main menu
 		class'CoopLink'.static.HostCloseForReturn();
 		super.BeginState(PreviousStateName);
@@ -408,6 +447,13 @@ Begin:
 	HandedInitiativeID = CachedUnitActionInitiativeRef.ObjectID;
 	class'CoopTurnBanner'.static.OnHandedOver();
 	WatchingSlot =class'CoopTactical'.static.ControllerOfInitiative(CachedHistory.GetGameStateForObjectID(HandedInitiativeID));
+	if (bBattleEndHandoff)
+	{
+		// the host ends the mission; this guest watches until the host closes the connection
+		WatchingSlot = class'XComGameState_CoopCampaign'.const.SLOT_HOST;
+		HandoverIndex = UnitActionInitiativeIndex;
+		HandoverFlags = 4;
+	}
 	if (WatchingSlot == class'CoopRole'.static.LocalSlot())
 	{
 		// the player we were handing to left meanwhile: its group is ours now

@@ -129,18 +129,28 @@ static function HostLoadedGame(string Where)
 
 	// A save loaded from the co-op lobby ("Load" there): the lobby's server stays open through the load and its friends
 	// stay connected on the main menu, without the campaign (lobbyload 2026-11-25: they waited in the lobby until the
-	// host quit). On the Avenger they get it the way a join does. Not handled: a mid-mission save loaded from the lobby.
+	// host quit).
 	if (class'CoopLobby'.default.bHosting && !class'CoopRole'.static.IsGuest() && `XCOMNETMANAGER.HasServerConnection())
 	{
 		class'CoopLobby'.default.bHosting = false;
 		class'CoopLobby'.default.Mode = class'CoopLobby'.const.MODE_NONE;
 		`log("host: co-op campaign loaded on" @ Where @ "from the lobby, players" @ SlotList(class'CoopRole'.default.ConnectedSlots)
-			@ "connected: the campaign goes to them",, 'CoopLink');
+			@ "connected",, 'CoopLink');
 		if (!class'CoopRole'.static.CoopActive())
 		{
 			`log("host: the loaded save is not a co-op campaign: use Host co-op on the Avenger",, 'CoopLink');
 			return;
 		}
+		// The lobby's server opened on the main menu, before there was a campaign, so no history base was primed and
+		// the first send to the friends was the engine's whole send, which stops arriving above about 670 KB
+		// (lobbyload, lobbymidload 2026-12-03). Close the connection and reopen it as after a mission build (a mission
+		// save) or a mission's end (an Avenger save): the reopen primes the base and the friends rejoin in chunks.
+		if (class'CoopChunks'.default.bChunkedWholeSend)
+		{
+			HostReopenAfterLobbyLoad(Where);
+			return;
+		}
+		// without chunks: on the Avenger they get the campaign the way a join does (in a mission HostMissionReady sent it)
 		foreach class'CoopRole'.default.ConnectedSlots(Slot)
 		{
 			HostJoinedOnAvenger(Slot);
@@ -154,6 +164,45 @@ static function HostLoadedGame(string Where)
 	}
 	`log("host: co-op campaign loaded on" @ Where $ ": hosting again",, 'CoopLink');
 	class'CoopMenu'.static.HostFromAvenger();
+}
+
+// HostLoadedGame, a save loaded from the lobby with chunked sends: the friends' connection closes and the server
+// reopens, so that it reopens with a history base (HostOpen primes it).
+static function HostReopenAfterLobbyLoad(string Where)
+{
+	local int Slot;
+	local bool bMission;
+
+	bMission = class'CoopSession'.static.InTactical();
+	default.MissionSlots.Length = 0;
+	default.bOpenMissionSlots = false;
+	foreach class'CoopRole'.default.ConnectedSlots(Slot)
+	{
+		default.MissionSlots.AddItem(Slot);
+	}
+	if (default.HostPort <= 0)
+	{
+		default.HostPort = default.DefaultPort;
+	}
+	// the friends' loading screen (CoopMissionLoading), as for a launch or a mission's end
+	class'CoopTacticalNet'.static.Send(bMission ? "CoopMissionBuilding" : "CoopMissionReturning");
+	class'CoopRole'.default.ConnectedSlots.Length = 0;    // first: a deliberate close needs no roll call
+	class'CoopRole'.default.ConnectionSlots.Length = 0;
+	`XCOMNETMANAGER.Disconnect();
+	`XCOMNETMANAGER.ResetConnectionData();
+	`log("host: lobby load on" @ Where $ ": connection closed to reopen with a history base; friends" @ SlotList(default.MissionSlots),, 'CoopLink');
+	if (bMission)
+	{
+		default.bMissionRunning = false;
+		default.bMissionHistorySent = false;
+		default.bReopenPending = true;
+		HostMissionReady();    // reopens now and waits for them; the mission goes out once they are back
+	}
+	else
+	{
+		default.bReturnPending = true;
+		HostBackOnAvenger();    // reopens in ReturnReopenDelay; the campaign goes out once they are back
+	}
 }
 
 // X2DownloadableContentInfo.OnPreMission: the start state is built, the map travel follows.
@@ -196,6 +245,12 @@ static function HostCloseForMission(optional string MissionName)
 static function HostMissionReady()
 {
 	default.bMissionRunning = true;
+	// a mid-mission save loaded from the lobby (HostLoadedGame follows): the friends get the mission after the reopen
+	if (!default.bReopenPending && class'CoopLobby'.default.bHosting && class'CoopChunks'.default.bChunkedWholeSend
+		&& `XCOMNETMANAGER.HasServerConnection())
+	{
+		return;
+	}
 	if (default.bReopenPending)
 	{
 		default.bReopenPending = false;

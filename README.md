@@ -90,7 +90,10 @@ shows whose turn it is.
 - **Soldiers who join mid-mission** (Avenger defense reinforcements, rescued soldiers)
   move into their owner's group at the next XCom turn.
 - **Game content covered by tests:** mind control of and by guests' soldiers, the Lost,
-  Chosen kidnapping a guest's soldier, retaliation, a story mission, Avenger defense.
+  Chosen kidnapping a guest's soldier, retaliation, Avenger defense, story missions (the
+  Blacksite, the Forge, the Psi Gate, the Broadcast).
+- **A battle that ends on a guest's turn** (a guest's hack or last kill wins the mission):
+  the guest hands its turn to the host marked "battle over", and the host ends the mission.
 
 **What players see**
 
@@ -157,8 +160,9 @@ shows whose turn it is.
 - Mods that replace `UIUnitFlag` conflict with the owner tags. Mods that replace
   `XComHeadquartersController` or `XComShellController` conflict with the guest's handling of
   a lost host (on the Avenger, on the main menu).
-- Loading a save from the lobby works for a save made on the Avenger; a save made inside a
-  mission is not handled (the lobby's friends are not brought into the mission).
+- Loading a save from the lobby works for saves made on the Avenger and inside a mission (the
+  friends rejoin and get the history in chunks); without chunked sends the first send is still
+  the engine's whole send.
 - A new co-op campaign is started without the tutorial (the tutorial mission is single-player
   and builds the campaign only after it).
 - A guest's visualization that times out while it waits for its turn is finished by the

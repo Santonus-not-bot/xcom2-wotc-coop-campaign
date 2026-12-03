@@ -178,6 +178,11 @@ function PollWait()
 		CloseChosenReveal();
 		bMet = IsMyXComTurn();
 	}
+	else if (WaitKind == 'MyTurnHere')
+	{
+		CloseChosenReveal();
+		bMet = IsMyXComTurn() || !class'CoopSession'.static.InTactical() || `TACTICALRULES.IsInState('EndTacticalGame');
+	}
 	else if (WaitKind == 'EndTurn')
 	{
 		// PerformEndTurn returns false and does nothing while an action is still being shown (a Chosen's Corrupt,
@@ -321,6 +326,13 @@ function RunHarnessCommand(string Cmd)
 	{
 		// one of this copy's own XCom groups has the initiative (not while handing over or watching)
 		StartWait('MyTurn', 0);
+		WaitLeft = 600.0f;
+	}
+	else if (Cmd ~= "waitturnhere")
+	{
+		// as waitmyturn, but met at once off a mission map: a guest whose soldiers died, or whose mission the host
+		// already ended, runs through its remaining turn steps to the Avenger checks (the story tests)
+		StartWait('MyTurnHere', 0);
 		WaitLeft = 600.0f;
 	}
 	else if (Cmd ~= "waitstrategy")
@@ -1287,6 +1299,12 @@ function Dismiss()
 			break;
 		}
 		Closed @= string(Top.Class.Name);
+		if (UIRewardsRecap(Top) != none)
+		{
+			// Continue, not close: it ends the post-mission sequence (see CoopExperiments.AfterAction)
+			UIRewardsRecap(Top).OnContinue();
+			continue;
+		}
 		Top.CloseScreen();
 	}
 	`log("dismiss closed=" $ (Closed == "" ? "none" : Closed),, 'CoopHarness');

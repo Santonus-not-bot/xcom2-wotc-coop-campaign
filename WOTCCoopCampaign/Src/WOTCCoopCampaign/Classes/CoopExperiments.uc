@@ -882,6 +882,12 @@ function AfterAction()
 	{
 		UIInventory_LootRecovered(Screen).CloseScreen();
 	}
+	else if (UIRewardsRecap(Screen) != none)
+	{
+		// its Continue ends the post-mission sequence (PostMissionDone: story objectives such as the Psi Gate's
+		// complete there); closing it alone leaves the mission open on the Avenger (storypsigate 2026-12-03)
+		UIRewardsRecap(Screen).OnContinue();
+	}
 	else if (UIDropShipBriefing_MissionEnd(Screen) != none && XComPlayerController(GetALocalPlayerController()).bSeamlessTravelDestinationLoaded)
 	{
 		// "press a key to continue" (what UIDropShipHUD does on a key press)

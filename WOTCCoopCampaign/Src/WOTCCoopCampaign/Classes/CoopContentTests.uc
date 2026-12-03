@@ -122,6 +122,17 @@ static function bool Run(string Cmd)
 		// object walks toward it. Repeat each turn until it logs "goobj use"
 		GoToObjective(Mid(Cmd, 6));
 	}
+	else if (Left(Cmd, 10) ~= "bringnear ")
+	{
+		// "@bringnear SPEC": host only; puts each unit matching SPEC on a free floor tile next to the mission's
+		// objective object, as the game's TeleportUnit cheat does (a story test checks the story step, not the walk)
+		BringNearObjective(Mid(Cmd, 10));
+	}
+	else if (Cmd ~= "killaliens")
+	{
+		// "@killaliens": host only; every living AI-controlled unit to 0 HP, as the game's KillAllAIs cheat
+		KillAliens();
+	}
 	else if (Cmd ~= "hackscreen")
 	{
 		// "@hackscreen": on an open hacking screen, start the hack with the selected reward (as Enter does), or,
@@ -177,11 +188,93 @@ static function bool Run(string Cmd)
 	{
 		TrySelect(Mid(Cmd, 7));
 	}
+	else if (Left(Cmd, 9) ~= "startobj ")
+	{
+		// "@startobj NAME": host, on the Avenger: start and reveal that strategy objective, forced, as the game's
+		// StartObjective cheat does (a story objective creates its mission, e.g. T2_M3_CompleteForgeMission)
+		StartStoryObjective(name(Mid(Cmd, 9)));
+	}
+	else if (Left(Cmd, 9) ~= "objstate ")
+	{
+		// "@objstate NAME [NAME...]": the state of those strategy objectives on this machine
+		LogObjectiveStates(SplitString(Mid(Cmd, 9), " ", true));
+	}
+	else if (Left(Cmd, 7) ~= "hqitem ")
+	{
+		// "@hqitem NAME": how many of that item the Avenger's inventory holds on this machine
+		LogHQItem(name(Mid(Cmd, 7)));
+	}
 	else
 	{
 		return false;
 	}
 	return true;
+}
+
+static function StartStoryObjective(name ObjectiveName)
+{
+	local XComGameState_Objective ObjectiveState;
+	local XComGameState NewGameState;
+	local int Found;
+
+	if (class'CoopRole'.static.IsGuest())
+	{
+		`log("startobj failed: the host starts objectives",, 'CoopContent');
+		return;
+	}
+	NewGameState = class'XComGameStateContext_ChangeContainer'.static.CreateChangeState("Coop test: start objective");
+	foreach `XCOMHISTORY.IterateByClassType(class'XComGameState_Objective', ObjectiveState)
+	{
+		if (ObjectiveState.GetMyTemplateName() == ObjectiveName)
+		{
+			ObjectiveState = XComGameState_Objective(NewGameState.ModifyStateObject(class'XComGameState_Objective', ObjectiveState.ObjectID));
+			ObjectiveState.StartObjective(NewGameState, true);
+			ObjectiveState.RevealObjective(NewGameState);
+			Found++;
+		}
+	}
+	if (Found > 0)
+	{
+		`XCOMGAME.GameRuleset.SubmitGameState(NewGameState);
+	}
+	else
+	{
+		`XCOMHISTORY.CleanupPendingGameState(NewGameState);
+	}
+	`log("startobj" @ ObjectiveName @ "found=" $ Found,, 'CoopContent');
+}
+
+static function LogObjectiveStates(array<string> Names)
+{
+	local XComGameState_Objective ObjectiveState;
+	local string ObjName;
+	local bool bFound;
+
+	foreach Names(ObjName)
+	{
+		bFound = false;
+		foreach `XCOMHISTORY.IterateByClassType(class'XComGameState_Objective', ObjectiveState)
+		{
+			if (string(ObjectiveState.GetMyTemplateName()) ~= ObjName)
+			{
+				`log("objstate" @ ObjName @ "state=" $ GetEnum(Enum'EObjectiveState', ObjectiveState.ObjState),, 'CoopContent');
+				bFound = true;
+				break;
+			}
+		}
+		if (!bFound)
+		{
+			`log("objstate" @ ObjName @ "state=none",, 'CoopContent');
+		}
+	}
+}
+
+static function LogHQItem(name ItemName)
+{
+	local XComGameState_HeadquartersXCom XComHQ;
+
+	XComHQ = XComGameState_HeadquartersXCom(`XCOMHISTORY.GetSingleGameStateObjectForClass(class'XComGameState_HeadquartersXCom', true));
+	`log("hqitem" @ ItemName @ "count=" $ ((XComHQ != none) ? string(XComHQ.GetNumItemInInventory(ItemName)) : "no HQ"),, 'CoopContent');
 }
 
 // "eTeam_XCom" rather than the enum's number
@@ -797,22 +890,12 @@ static function InteractWithObjective(name AbilityName, string Spec)
 		@ "object=" $ Target.ObjectID @ "submitted=" $ class'CoopHarness'.static.BoolStr(bSubmitted),, 'CoopContent');
 }
 
-static function GoToObjective(string Spec)
+// The mission's objective objects not yet hacked or used up (IDs), and the first of them
+static function XComGameState_InteractiveObject FindObjectiveObjects(out array<int> ObjIDs)
 {
 	local XComGameStateHistory History;
 	local XComGameState_ObjectiveInfo Info;
 	local XComGameState_InteractiveObject Obj, Goal;
-	local XComGameState_Unit Unit, Mover;
-	local XComGameState_Ability Ability;
-	local GameRulesCache_Unit Cache;
-	local AvailableAction Action;
-	local XGUnit Vis;
-	local array<int> ObjIDs;
-	local array<TTile> All, Path, Sides;
-	local TTile Best, T;
-	local int i, Score, BestScore, Gap, MoverGap;
-	local bool bFound, bSubmitted;
-	local string Seen;
 
 	History = `XCOMHISTORY;
 	foreach History.IterateByClassType(class'XComGameState_ObjectiveInfo', Info)
@@ -833,6 +916,147 @@ static function GoToObjective(string Spec)
 			}
 		}
 	}
+	return Goal;
+}
+
+// "@bringnear SPEC" (host): each living unit matching SPEC goes to the nearest free floor tile 1 to 3 tiles from
+// the objective object, one change state each with the cheat's visualization (sync the pawn, update the fog)
+static function BringNearObjective(string Spec)
+{
+	local XComGameStateHistory History;
+	local XComWorldData World;
+	local XComGameState_InteractiveObject Goal;
+	local XComGameState_Unit Unit, NewUnit;
+	local XComGameState NewGameState;
+	local array<int> ObjIDs;
+	local array<TTile> Taken;
+	local TTile T, Best;
+	local int DX, DY, DZ, Gap, Score, BestScore, Moved;
+	local bool bFree;
+	local string Log;
+
+	if (class'CoopRole'.static.IsGuest())
+	{
+		`log("bringnear: host only",, 'CoopContent');
+		return;
+	}
+	History = `XCOMHISTORY;
+	World = `XWORLD;
+	Goal = FindObjectiveObjects(ObjIDs);
+	if (Goal == none)
+	{
+		`log("bringnear: no unhacked or unused objective object",, 'CoopContent');
+		return;
+	}
+	foreach History.IterateByClassType(class'XComGameState_Unit', Unit)
+	{
+		if (!UnitMatches(Unit, Spec) || !Unit.IsAlive())
+		{
+			continue;
+		}
+		BestScore = 1000000;
+		for (DZ = -2; DZ <= 2; DZ++)
+		{
+			for (DX = -3; DX <= 3; DX++)
+			{
+				for (DY = -3; DY <= 3; DY++)
+				{
+					T = Goal.TileLocation;
+					T.X += DX;
+					T.Y += DY;
+					T.Z += DZ;
+					Gap = Max(Abs(DX), Abs(DY));
+					if (Gap < 1 || T.Z < 0 || !World.IsFloorTile(T) || !World.CanUnitsEnterTile(T) || World.IsTileOccupied(T))
+					{
+						continue;
+					}
+					bFree = !TileIn(T, Taken);
+					Score = Gap * 10 + Abs(DZ);
+					if (bFree && Score < BestScore)
+					{
+						Best = T;
+						BestScore = Score;
+					}
+				}
+			}
+		}
+		if (BestScore == 1000000)
+		{
+			Log @= Unit.ObjectID $ ":none";
+			continue;
+		}
+		Taken.AddItem(Best);
+		NewGameState = class'XComGameStateContext_ChangeContainer'.static.CreateChangeState("Coop test: bring near the objective");
+		XComGameStateContext_ChangeContainer(NewGameState.GetContext()).BuildVisualizationFn = class'XComCheatManager'.static.CheatTeleport_BuildVisualization;
+		NewUnit = XComGameState_Unit(NewGameState.ModifyStateObject(class'XComGameState_Unit', Unit.ObjectID));
+		NewUnit.bRequiresVisibilityUpdate = true;
+		NewUnit.SetVisibilityLocation(Best);
+		`TACTICALRULES.SubmitGameState(NewGameState);
+		Moved++;
+		Log @= Unit.ObjectID $ ":" $ TileStr(Unit.TileLocation) $ "->" $ TileStr(Best);
+	}
+	`log("bringnear object=" $ Goal.ObjectID @ "at=" $ TileStr(Goal.TileLocation) @ "moved=" $ Moved $ Log,, 'CoopContent');
+}
+
+// "@killaliens" (host): the game's KillAllAIs cheat (a story test clears the map so the units @bringnear moves
+// trigger no reveal: the Forge's reveal after a teleport hung the host's visualizer, storyforge 2026-12-03)
+static function KillAliens()
+{
+	local XComGameState NewGameState;
+	local XComGameState_Unit Unit, Dead;
+	local int Count;
+
+	if (class'CoopRole'.static.IsGuest())
+	{
+		`log("killaliens: host only",, 'CoopContent');
+		return;
+	}
+	NewGameState = class'XComGameStateContext_ChangeContainer'.static.CreateChangeState("Coop test: kill all AIs");
+	foreach `XCOMHISTORY.IterateByClassType(class'XComGameState_Unit', Unit)
+	{
+		if (Unit.ControllingPlayerIsAI() && Unit.IsAlive())
+		{
+			Dead = XComGameState_Unit(NewGameState.ModifyStateObject(class'XComGameState_Unit', Unit.ObjectID));
+			Dead.SetCurrentStat(eStat_HP, 0);
+			Count++;
+		}
+	}
+	`TACTICALRULES.SubmitGameState(NewGameState);
+	`log("killaliens killed=" $ Count,, 'CoopContent');
+}
+
+static function bool TileIn(TTile T, array<TTile> Tiles)
+{
+	local TTile U;
+
+	foreach Tiles(U)
+	{
+		if (U.X == T.X && U.Y == T.Y && U.Z == T.Z)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static function GoToObjective(string Spec)
+{
+	local XComGameStateHistory History;
+	local XComGameState_InteractiveObject Goal;
+	local XComGameState_Unit Unit, Mover;
+	local XComGameState_Ability Ability;
+	local GameRulesCache_Unit Cache;
+	local AvailableAction Action;
+	local XGUnit Vis;
+	local array<int> ObjIDs;
+	local array<TTile> All, Path, Sides;
+	local TTile Best, T;
+	local int i, Score, BestScore, Gap, MoverGap;
+	local bool bFound, bSubmitted;
+	local string Seen;
+
+	History = `XCOMHISTORY;
+	Goal = FindObjectiveObjects(ObjIDs);
 	if (Goal == none)
 	{
 		`log("goobj: no unhacked or unused objective object",, 'CoopContent');
@@ -1238,6 +1462,11 @@ static function WinMission()
 	if (BattleData == none || Battle == none || `TACTICALRULES == none || !class'CoopRole'.static.IsHost())
 	{
 		`log("winmission failed: battle=" $ (BattleData != none) @ "host=" $ class'CoopRole'.static.IsHost(),, 'CoopContent');
+		return;
+	}
+	if (`TACTICALRULES.HasTacticalGameEnded())
+	{
+		`log("winmission: the battle is already over",, 'CoopContent');
 		return;
 	}
 	NewGameState = class'XComGameStateContext_ChangeContainer'.static.CreateChangeState("Coop test: complete mission objectives");
